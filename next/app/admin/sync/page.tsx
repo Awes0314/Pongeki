@@ -68,6 +68,8 @@ type SyncResult = {
   }[];
   stillMissing: { title: string; diff: string; level: string }[];
   unmatched: UnmatchedGroup[];
+  unmatchedNoCandidate: string[];
+  skippedDeletedCount: number;
 };
 
 const AdminSyncPage = () => {
@@ -399,6 +401,16 @@ const AdminSyncPage = () => {
                 </table>
               </div>
             </>
+          )}
+
+          {(result.unmatchedNoCandidate.length > 0 || result.skippedDeletedCount > 0) && (
+            <details className={styles.panel}>
+              <summary>
+                公式一覧に無い曲として無視（削除済み曲: {result.skippedDeletedCount}曲 / 類似名なし:{" "}
+                {result.unmatchedNoCandidate.length}曲）
+              </summary>
+              <p className={styles.muted}>{result.unmatchedNoCandidate.join(" / ")}</p>
+            </details>
           )}
 
           {result.stillMissing.length > 0 && (

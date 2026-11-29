@@ -82,11 +82,16 @@ export async function POST(request: Request) {
       }),
     ]);
 
-    // 照合用インデックス
+    // 照合用インデックス（公式一覧にある＝有効な曲・譜面のみが対象。無効＝削除済みは考慮しない）
     const chartsByTitleDiff = new Map<string, ChartRow[]>();
     const titleSet = new Set<string>();
+    const deletedOnlyTitles = new Set<string>();
     const normMap = new Map<string, Set<string>>();
     for (const c of charts) {
+      if (c.delete_flag) {
+        deletedOnlyTitles.add(c.title);
+        continue;
+      }
       const key = `${c.title}|${c.diff}`;
       if (!chartsByTitleDiff.has(key)) chartsByTitleDiff.set(key, []);
       chartsByTitleDiff.get(key)!.push(c);
@@ -98,11 +103,24 @@ export async function POST(request: Request) {
       }
     }
     const officialTitles = Array.from(titleSet);
+    // 有効譜面を持たない曲名（削除済み）は照合対象外
+    for (const t of titleSet) deletedOnlyTitles.delete(t);
+    // 同一曲名で無効なレベルの譜面（レベル改定前など）
+    const disabledKeys = new Set(
+      charts.filter((c) => c.delete_flag).map((c) => `${c.title}|${c.diff}|${c.level}`)
+    );
 
     const aliasMap = new Map<string, AliasRow>();
     for (const a of aliases) {
       if (a.source === aliasSource) aliasMap.set(a.alias_title, a);
     }
+    const builtinAliases: { [t: string]: string } = isOngekiScore
+      ? {}
+      : {
+          "Singularity -technoplanet-": "Singularity - technoplanet",
+          "Singularity -ETIA-": 'Singularity - ETIA.「Arcaea」',
+          "Singularity -MJ-": "Singularity - SEGA SOUND STAFF「セガNET麻雀 MJ」",
+        };
 
     // シート内の重複（タブ間）をまとめる: 曲名+難易度+導出レベル ごとに定数の集合を持つ
     const grouped = new Map<string, { entry: SheetEntry; values: Set<number> }>();
@@ -126,6 +144,7 @@ export async function POST(request: Request) {
     const unmatchedMap = new Map<string, UnmatchedGroup["rows"]>();
     const normalizedPairs = new Map<string, string>();
     const ignoredTitles = new Set<string>();
+    const skippedDeleted = new Set<string>();
     let matchedCount = 0;
     let aliasMatchedCount = 0;
     let normalizedMatchedCount = 0;
@@ -163,9 +182,15 @@ export async function POST(request: Request) {
         }
         officialTitle = alias.official_title;
         matchType = "alias";
+      } else if (builtinAliases[entry.title] && titleSet.has(builtinAliases[entry.title])) {
+        officialTitle = builtinAliases[entry.title];
+        matchType = "alias";
       } else if (titleSet.has(entry.title)) {
         officialTitle = entry.title;
         matchType = "exact";
+      } else if (deletedOnlyTitles.has(entry.title)) {
+        skippedDeleted.add(entry.title);
+        continue;
       } else {
         const hits = normMap.get(normalizeTitle(entry.title));
         if (hits && hits.size === 1) {
@@ -183,8 +208,9 @@ export async function POST(request: Request) {
       }
 
       const sameKey = chartsByTitleDiff.get(`${officialTitle}|${entry.diff}`) ?? [];
-      const levelHits = sameKey.filter((c) => c.level === entry.level);
-      const chart = levelHits.find((c) => !c.delete_flag) ?? levelHits[0];
+      const chart = sameKey.find((c) => c.level === entry.level);
+      // 無効化済み（削除済み）の譜面は対象外
+      if (!chart && disabledKeys.has(`${officialTitle}|${entry.diff}|${entry.level}`)) continue;
 
       if (values.size > 1) {
         conflicts.push({
@@ -255,11 +281,14 @@ export async function POST(request: Request) {
       .filter((c) => !c.delete_flag && c.chart_const === null && !updatedIds.has(c.id))
       .map((c) => ({ title: c.title, diff: c.diff, level: c.level }));
 
-    const unmatched: UnmatchedGroup[] = Array.from(unmatchedMap.entries()).map(([title, rows]) => ({
+    const allUnmatched: UnmatchedGroup[] = Array.from(unmatchedMap.entries()).map(([title, rows]) => ({
       title,
       rows,
       candidates: suggestCandidates(title, officialTitles),
     }));
+    // 公式一覧に似た曲名が無いもの＝削除済み曲などの可能性が高く、承認対象にしない
+    const unmatched = allUnmatched.filter((g) => g.candidates.length > 0);
+    const unmatchedNoCandidate = allUnmatched.filter((g) => g.candidates.length === 0).map((g) => g.title);
     unmatched.sort((a, b) => a.title.localeCompare(b.title, "ja"));
 
     return Response.json({
@@ -282,6 +311,8 @@ export async function POST(request: Request) {
       conflicts,
       stillMissing,
       unmatched,
+      unmatchedNoCandidate,
+      skippedDeletedCount: skippedDeleted.size,
     });
   } catch (e) {
     console.error(e);
