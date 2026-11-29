@@ -5,7 +5,7 @@ export default function robots(): MetadataRoute.Robots {
     rules: {
       userAgent: '*',
       allow: '/',
-      disallow: ['/api/', '/test.txt'],
+      disallow: ['/api/', '/admin', '/test.txt'],
     },
     sitemap: 'https://pongeki.awes.jp/sitemap.xml',
   }
