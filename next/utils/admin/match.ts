@@ -10,6 +10,22 @@ export function generateChartId(title: string, diff: string, level: string): str
   return `${hash}_${diff}_${safeLevel}`;
 }
 
+/** 譜面定数からレベル表記を導出する（x.7以上なら"+"付き。例: 13.7→"13+", 13.6→"13"） */
+export function deriveLevel(chartConst: number): string {
+  const tenths = Math.round(chartConst * 10);
+  const int = Math.floor(tenths / 10);
+  return tenths % 10 >= 7 ? `${int}+` : `${int}`;
+}
+
+/** レベル10+以下は定数が固定（"10+"→10.7, "10"→10.0）。対象外ならnull */
+export function fixedConstForLevel(level: string): number | null {
+  const m = /^(\d+)(\+?)$/.exec(level);
+  if (!m) return null;
+  const n = Number(m[1]);
+  if (n > 10) return null;
+  return n + (m[2] ? 0.7 : 0);
+}
+
 /** 譜面定数からPSレーティング(☆1〜☆5)を算出する（batch/src/jobs/fetch.ts と同一ロジック） */
 export function calcPsRatings(chartConst: number): {
   ps_5_rating: number;

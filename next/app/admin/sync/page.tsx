@@ -5,16 +5,17 @@ import styles from "../admin.module.css";
 type Candidate = { title: string; score: number };
 type UnmatchedGroup = {
   title: string;
-  rows: { diff: string; level: string; chartConst: number | null }[];
+  rows: { diff: string; level: string; chartConst: number }[];
   candidates: Candidate[];
 };
 type SyncResult = {
   apply: boolean;
   warnings: string[];
-  externalCount: number;
+  sheetCount: number;
   matchedCount: number;
   aliasMatchedCount: number;
   normalizedMatchedCount: number;
+  ruleCount: number;
   ignoredTitles: string[];
   normalizedMatches: { extTitle: string; officialTitle: string }[];
   updates: {
@@ -33,9 +34,18 @@ type SyncResult = {
     officialTitle: string;
     diff: string;
     level: string;
-    chartConst: number | null;
-    matchType: string;
+    chartConst: number;
+    existingLevels: string[];
   }[];
+  conflicts: {
+    title: string;
+    officialTitle: string;
+    diff: string;
+    level: string;
+    chartId: string | null;
+    values: number[];
+  }[];
+  stillMissing: { title: string; diff: string; level: string }[];
   unmatched: UnmatchedGroup[];
 };
 
@@ -73,6 +83,26 @@ const AdminSyncPage = () => {
     }
   };
 
+  const resolveConflict = async (chartId: string, title: string, value: number) => {
+    setError(null);
+    setMessage(null);
+    try {
+      const res = await fetch("/api/admin/charts", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: chartId, chartConst: value }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error ?? `HTTP ${res.status}`);
+      setMessage(`「${title}」の定数を ${value} に更新しました`);
+      setResult((prev) =>
+        prev ? { ...prev, conflicts: prev.conflicts.filter((c) => c.chartId !== chartId) } : prev
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   const approve = async (group: UnmatchedGroup) => {
     const officialTitle = (selections[group.title] ?? "").trim();
     if (!officialTitle) {
@@ -90,7 +120,7 @@ const AdminSyncPage = () => {
           aliasTitle: group.title,
           officialTitle,
           status: "approved",
-          applyCharts: group.rows.filter((r) => r.chartConst !== null),
+          applyCharts: group.rows,
         }),
       });
       const json = await res.json();
@@ -167,7 +197,8 @@ const AdminSyncPage = () => {
       <h1 className={styles.pageTitle}>定数同期・承認</h1>
       <div className={styles.panel}>
         <p>
-          ongeki-score.net の譜面定数一覧を取得し、alias・正規化を使ってCHARTSと照合します。
+          譜面定数の一次情報（Googleスプレッドシート）を取得し、alias・正規化を使ってCHARTSと照合します。
+          レベル10+以下の定数は固定ルール（10+→10.7、10→10.0 …）で設定します。
           「同期実行」は定数の差分をその場でCHARTSに書き込みます。
         </p>
         <div className={styles.controls}>
@@ -194,8 +225,8 @@ const AdminSyncPage = () => {
           )}
           <div className={styles.cards}>
             <div className={styles.card}>
-              <div className={styles.cardLabel}>外部データ件数</div>
-              <div className={styles.cardValue}>{result.externalCount}</div>
+              <div className={styles.cardLabel}>シート譜面数</div>
+              <div className={styles.cardValue}>{result.sheetCount}</div>
             </div>
             <div className={styles.card}>
               <div className={styles.cardLabel}>マッチ（うちalias / 正規化）</div>
@@ -211,6 +242,7 @@ const AdminSyncPage = () => {
               <div className={styles.cardLabel}>{result.apply ? "定数反映" : "反映対象（未反映）"}</div>
               <div className={styles.cardValue}>
                 {result.apply ? result.appliedCount : result.updates.length}
+                <span className={styles.muted}> (うちルール {result.ruleCount})</span>
               </div>
             </div>
             <div className={styles.card}>
@@ -224,13 +256,106 @@ const AdminSyncPage = () => {
               </div>
             </div>
             <div className={styles.card}>
-              <div className={styles.cardLabel}>無視済み曲</div>
-              <div className={styles.cardValue}>{result.ignoredTitles.length}</div>
+              <div className={styles.cardLabel}>値の食い違い</div>
+              <div
+                className={`${styles.cardValue} ${
+                  result.conflicts.length > 0 ? styles.cardValueWarn : styles.cardValueOk
+                }`}
+              >
+                {result.conflicts.length}
+              </div>
+            </div>
+            <div className={styles.card}>
+              <div className={styles.cardLabel}>同期後も定数なし</div>
+              <div
+                className={`${styles.cardValue} ${
+                  result.stillMissing.length > 0 ? styles.cardValueWarn : styles.cardValueOk
+                }`}
+              >
+                {result.stillMissing.length}
+              </div>
             </div>
           </div>
 
           {result.applyErrors.length > 0 && (
             <div className={styles.error}>反映エラー:{"\n"}{result.applyErrors.join("\n")}</div>
+          )}
+
+          {result.conflicts.length > 0 && (
+            <>
+              <h2 className={styles.sectionTitle}>
+                シート内で定数が食い違う譜面（{result.conflicts.length}件）
+              </h2>
+              <p className={styles.muted}>採用する値をクリックすると、その譜面に反映します。</p>
+              <div className={styles.scrollX}>
+                <table className={styles.table}>
+                  <thead>
+                    <tr>
+                      <th>曲名</th>
+                      <th>難易度</th>
+                      <th>レベル</th>
+                      <th>候補値</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {result.conflicts.map((c, i) => (
+                      <tr key={i}>
+                        <td>{c.officialTitle}</td>
+                        <td>{c.diff}</td>
+                        <td>{c.level}</td>
+                        <td>
+                          {c.chartId === null ? (
+                            <span className={styles.muted}>対応する譜面なし: {c.values.join(" / ")}</span>
+                          ) : (
+                            c.values.map((v) => (
+                              <button
+                                key={v}
+                                className={`${styles.button} ${styles.buttonSmall}`}
+                                style={{ marginRight: 6 }}
+                                onClick={() => resolveConflict(c.chartId!, c.officialTitle, v)}
+                              >
+                                {v}
+                              </button>
+                            ))
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+
+          {result.stillMissing.length > 0 && (
+            <>
+              <h2 className={styles.sectionTitle}>
+                同期後も定数が未取得の有効譜面（{result.stillMissing.length}件）
+              </h2>
+              <p className={styles.muted}>
+                シートに載っていない、または曲名表記・レベルが一致していない譜面です。下の未マッチ・不一致の一覧や「譜面データ」から対応してください。
+              </p>
+              <div className={styles.scrollX}>
+                <table className={styles.table}>
+                  <thead>
+                    <tr>
+                      <th>曲名</th>
+                      <th>難易度</th>
+                      <th>レベル</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {result.stillMissing.map((c, i) => (
+                      <tr key={i}>
+                        <td>{c.title}</td>
+                        <td>{c.diff}</td>
+                        <td>{c.level}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
 
           <h2 className={styles.sectionTitle}>未マッチ曲（{result.unmatched.length}件）</h2>
@@ -352,7 +477,7 @@ const AdminSyncPage = () => {
                       <th>難易度</th>
                       <th>レベル</th>
                       <th>定数</th>
-                      <th>マッチ方法</th>
+                      <th>既存レベル</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -362,8 +487,8 @@ const AdminSyncPage = () => {
                         <td>{c.officialTitle}</td>
                         <td>{c.diff}</td>
                         <td>{c.level}</td>
-                        <td>{c.chartConst ?? ""}</td>
-                        <td>{c.matchType}</td>
+                        <td>{c.chartConst}</td>
+                        <td>{c.existingLevels.join(", ") || "なし"}</td>
                       </tr>
                     ))}
                   </tbody>

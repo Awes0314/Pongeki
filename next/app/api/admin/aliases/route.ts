@@ -1,6 +1,7 @@
 ﻿import { checkAdminAuth } from "@/utils/admin/auth";
 import { createAdminSupabase, fetchAllAliases, errorMessage } from "@/utils/admin/supabase";
 import { generateChartId, calcPsRatings } from "@/utils/admin/match";
+import { SHEET_SOURCE } from "@/utils/admin/chartConstSheet";
 
 export const dynamic = "force-dynamic";
 
@@ -75,7 +76,7 @@ export async function POST(request: Request) {
 
     const { error: upsertError } = await supabase.from("TITLE_ALIASES").upsert(
       {
-        source: "ongeki-score.net",
+        source: SHEET_SOURCE,
         alias_title: aliasTitle,
         official_title: status === "approved" ? officialTitle : null,
         status,
