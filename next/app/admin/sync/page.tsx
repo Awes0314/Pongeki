@@ -588,6 +588,21 @@ const AdminSyncPage = () => {
               <h2 className={styles.sectionTitle}>
                 定数の差分（{result.updates.length}件{result.apply ? "・反映済み" : "・未反映"}）
               </h2>
+              {!result.apply && (
+                <div className={styles.controls}>
+                  <button
+                    className={styles.button}
+                    disabled={loading}
+                    onClick={() => {
+                      if (window.confirm(`${result.updates.length}件の定数差分をすべてCHARTSに反映します。よろしいですか？`)) {
+                        runSync(true);
+                      }
+                    }}
+                  >
+                    {loading ? "実行中..." : `差分${result.updates.length}件をすべて採用`}
+                  </button>
+                </div>
+              )}
               <div className={styles.scrollX}>
                 <table className={styles.table}>
                   <thead>
