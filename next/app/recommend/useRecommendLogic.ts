@@ -425,7 +425,9 @@ export const useRecommendLogic = () => {
         maxRating = Math.max(...ratings);
       }
       const dataRes = await fetch("/data/data.json");
-      const data: SongRow[] = await dataRes.json();
+      const rawData: SongRow[] = await dataRes.json();
+      // 削除済み楽曲は表示対象外
+      const data = rawData.filter((row) => !row.delete_flag);
       function getRecommendList(i: number) {
         const ratingKey = `ps_${i}_rating`;
         let filtered = data.filter((row) => {

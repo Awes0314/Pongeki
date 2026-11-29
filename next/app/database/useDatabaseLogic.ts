@@ -202,8 +202,11 @@ export const useDatabaseLogic = () => {
         return;
       }
 
+      // 削除済み楽曲は表示対象外
+      let filtered = json.filter((item: any) => !item.delete_flag);
+
       // データフィルタリング
-      let filtered = json.filter((item: any) =>
+      filtered = filtered.filter((item: any) =>
         item.level && selectedLevels.includes(item.level)
       );
 

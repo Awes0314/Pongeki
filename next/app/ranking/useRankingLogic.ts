@@ -70,8 +70,10 @@ export const useDatabaseLogic = () => {
     // データ取得
     fetch("/data/data.json")
       .then((res) => res.json())
-      .then(async (json) => {
-        if (!Array.isArray(json)) return;
+      .then(async (rawJson) => {
+        if (!Array.isArray(rawJson)) return;
+        // 削除済み楽曲は表示対象外
+        const json = rawJson.filter((item: any) => !item.delete_flag);
         let filtered: any[] = [];
         let header: string[] = [];
         let rows: any[][] = [];
