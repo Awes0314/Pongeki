@@ -1,6 +1,27 @@
 "use client";
 import { useState } from "react";
 import styles from "../admin.module.css";
+import { ONGEKI_SCORE_SOURCE } from "@/utils/admin/ongekiScoreEntries";
+
+type ExternalRow = { title: string; diff: string; level: string; chartConst: number };
+
+// ongeki-score.net/music のHTML（表）から行を抽出する。ブラウザ側で処理して送信量を抑える
+const parseOngekiScoreHtml = (html: string): ExternalRow[] => {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const rows: ExternalRow[] = [];
+  doc.querySelectorAll("table tbody tr").forEach((tr) => {
+    const tds = tr.querySelectorAll("td");
+    if (tds.length < 4) return;
+    const title = tds[0].querySelector("span.sort-key")?.textContent?.trim() ?? "";
+    const diff = (tds[1].textContent ?? "").trim().toUpperCase();
+    const level = (tds[2].textContent ?? "").trim();
+    const chartConst = Number((tds[4] ?? tds[3]).textContent?.trim());
+    if (title && diff && level && Number.isFinite(chartConst) && chartConst > 0) {
+      rows.push({ title, diff, level, chartConst });
+    }
+  });
+  return rows;
+};
 
 type Candidate = { title: string; score: number };
 type UnmatchedGroup = {
@@ -57,6 +78,28 @@ const AdminSyncPage = () => {
   // 未マッチグループごとの選択中の公式曲名
   const [selections, setSelections] = useState<{ [extTitle: string]: string }>({});
   const [busyTitle, setBusyTitle] = useState<string | null>(null);
+  // 手動アップロードしたongeki-score.netのHTMLから抽出した行（nullならシートを使う）
+  const [uploaded, setUploaded] = useState<{ name: string; rows: ExternalRow[] } | null>(null);
+  const [useUpload, setUseUpload] = useState(false);
+  const aliasSource = useUpload && uploaded ? ONGEKI_SCORE_SOURCE : undefined;
+
+  const loadHtml = (name: string, html: string) => {
+    try {
+      const rows = parseOngekiScoreHtml(html);
+      if (rows.length === 0) throw new Error("楽曲リストの表を読み取れませんでした（/music のHTMLか確認してください）");
+      setUploaded({ name, rows });
+      setUseUpload(true);
+      setError(null);
+      setMessage(`${name}: ${rows.length}行を読み取りました。下の「同期実行」で反映します。`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const onFile = async (file: File | undefined) => {
+    if (!file) return;
+    loadHtml(file.name, await file.text());
+  };
 
   const runSync = async (apply: boolean) => {
     setLoading(true);
@@ -66,7 +109,9 @@ const AdminSyncPage = () => {
       const res = await fetch("/api/admin/sync", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ apply }),
+        body: JSON.stringify(
+          aliasSource ? { apply, source: aliasSource, entries: uploaded!.rows } : { apply }
+        ),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json?.error ?? `HTTP ${res.status}`);
@@ -121,6 +166,7 @@ const AdminSyncPage = () => {
           officialTitle,
           status: "approved",
           applyCharts: group.rows,
+          source: aliasSource,
         }),
       });
       const json = await res.json();
@@ -147,7 +193,7 @@ const AdminSyncPage = () => {
       const res = await fetch("/api/admin/aliases", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ aliasTitle: group.title, status: "ignored" }),
+        body: JSON.stringify({ aliasTitle: group.title, status: "ignored", source: aliasSource }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json?.error ?? `HTTP ${res.status}`);
@@ -175,6 +221,7 @@ const AdminSyncPage = () => {
           officialTitle,
           status: "approved",
           note: "正規化自動マッチから保存",
+          source: aliasSource,
         }),
       });
       const json = await res.json();
@@ -201,6 +248,33 @@ const AdminSyncPage = () => {
           レベル10+以下の定数は固定ルール（10+→10.7、10→10.0 …）で設定します。
           「同期実行」は定数の差分をその場でCHARTSに書き込みます。
         </p>
+        <div className={styles.controls}>
+          <label className={styles.muted}>
+            ongeki-score.net の楽曲リストHTMLを使う（シートを上書きせず、定数が未設定の譜面のみ補完）:{" "}
+            <input
+              type="file"
+              accept=".html,.htm,text/html"
+              onChange={(e) => onFile(e.target.files?.[0])}
+            />
+          </label>
+        </div>
+        <div className={styles.controls}>
+          <textarea
+            placeholder="または、HTMLのソースをここに貼り付け"
+            rows={2}
+            style={{ width: "100%" }}
+            onChange={(e) => e.target.value.length > 1000 && loadHtml("貼り付け", e.target.value)}
+          />
+        </div>
+        {uploaded && (
+          <div className={styles.controls}>
+            <label>
+              <input type="checkbox" checked={useUpload} onChange={(e) => setUseUpload(e.target.checked)} />{" "}
+              アップロード分（{uploaded.name} / {uploaded.rows.length}行）を使う
+              {!useUpload && "（オフ: スプレッドシートを使用）"}
+            </label>
+          </div>
+        )}
         <div className={styles.controls}>
           <button className={styles.button} onClick={() => runSync(true)} disabled={loading}>
             {loading ? "実行中..." : "同期実行（定数を反映）"}

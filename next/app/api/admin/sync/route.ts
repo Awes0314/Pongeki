@@ -14,6 +14,7 @@ import {
   suggestCandidates,
   Candidate,
 } from "@/utils/admin/match";
+import { ONGEKI_SCORE_SOURCE, normalizeExternalEntries } from "@/utils/admin/ongekiScoreEntries";
 import { fetchSheetChartConsts, SHEET_SOURCE, SheetEntry } from "@/utils/admin/chartConstSheet";
 
 export const dynamic = "force-dynamic";
@@ -59,10 +60,20 @@ export async function POST(request: Request) {
   try {
     const body = await request.json().catch(() => ({}));
     const apply: boolean = body?.apply !== false;
+    // source=ongeki-score.net: 手動アップロードされたHTMLから抽出した行を使う（定数未設定の譜面のみ補完）
+    const isOngekiScore = body?.source === ONGEKI_SCORE_SOURCE;
+    const aliasSource = isOngekiScore ? ONGEKI_SCORE_SOURCE : SHEET_SOURCE;
+
+    const loadEntries = async (): Promise<{ entries: SheetEntry[]; warnings: string[] }> => {
+      if (!isOngekiScore) return fetchSheetChartConsts();
+      const { entries, warnings } = normalizeExternalEntries(body?.entries);
+      if (entries.length === 0) throw new Error("アップロードされたHTMLから譜面を読み取れませんでした");
+      return { entries: entries.map((e) => ({ ...e, gid: 0 })), warnings };
+    };
 
     const supabase = createAdminSupabase();
     const [{ entries, warnings }, charts, aliases] = await Promise.all([
-      fetchSheetChartConsts(),
+      loadEntries(),
       fetchAllCharts(supabase),
       fetchAllAliases(supabase).catch((e) => {
         throw new Error(
@@ -90,7 +101,7 @@ export async function POST(request: Request) {
 
     const aliasMap = new Map<string, AliasRow>();
     for (const a of aliases) {
-      if (a.source === SHEET_SOURCE) aliasMap.set(a.alias_title, a);
+      if (a.source === aliasSource) aliasMap.set(a.alias_title, a);
     }
 
     // シート内の重複（タブ間）をまとめる: 曲名+難易度+導出レベル ごとに定数の集合を持つ
@@ -207,7 +218,8 @@ export async function POST(request: Request) {
         normalizedPairs.set(entry.title, officialTitle);
       }
       // ルール固定の譜面はシートの値で上書きしない
-      if (fixedConstForLevel(chart.level) === null) {
+      // ongeki-score.net由来は一次情報（シート）を上書きしない
+      if (fixedConstForLevel(chart.level) === null && (!isOngekiScore || chart.chart_const === null)) {
         pushUpdate(chart, chartConst, matchType);
       }
     }
