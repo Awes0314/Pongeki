@@ -14,5 +14,20 @@ export async function GET(request: NextRequest) {
     },
   });
   const html = await res.text();
-  return NextResponse.json({ html });
+
+  // Cloudflareのbot検査で弾かれているか切り分けるための診断情報
+  const diag = {
+    status: res.status,
+    contentType: res.headers.get("content-type"),
+    server: res.headers.get("server"),
+    cfRay: res.headers.get("cf-ray"),
+    cfMitigated: res.headers.get("cf-mitigated"),
+    isChallenge: /Just a moment|cf-chl|challenge-platform|Attention Required/i.test(html),
+    hasRatingArticle: html.includes('id="rating_platinum"'),
+    htmlLength: html.length,
+    htmlHead: html.slice(0, 300),
+  };
+  console.log("[scorelog]", id, JSON.stringify(diag));
+
+  return NextResponse.json({ html, diag }, { status: res.ok ? 200 : 502 });
 }

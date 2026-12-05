@@ -160,7 +160,8 @@ export const useRecommendLogic = () => {
       // CORS回避のためNext.js API経由で取得
       // app/api/scorelog/route.ts参照
       const res = await fetch(`/api/scorelog?id=${inputId}`);
-      const { html } = await res.json();
+      const { html, diag } = await res.json();
+      console.log("[scorelog:outlier]", res.status, diag);
       let pMusics: any[] = [];
       try {
         const articleMatch = html.match(/<article id="rating_platinum" class="box">([\s\S]*?)<\/table>/);
@@ -286,7 +287,8 @@ export const useRecommendLogic = () => {
         </div>
       `);
       const res = await fetch(`/api/scorelog?id=${inputId}`);
-      const { html } = await res.json();
+      const { html, diag } = await res.json();
+      console.log("[scorelog:recommend]", res.status, diag);
       let playerName = "";
       try {
         const asideMatch = html.match(/<aside[^>]*>([\s\S]*?)<\/aside>/);
