@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
+// ongeki-scoreは海外IPにCAPTCHAを出すため、東京リージョンで実行する
+export const preferredRegion = "hnd1";
+
 // https://ongeki-score.net/user/{id}/rating のHTMLを取得するAPI
 export async function GET(request: NextRequest) {
   const id = request.nextUrl.searchParams.get("id");
@@ -18,6 +21,7 @@ export async function GET(request: NextRequest) {
   // Cloudflareのbot検査で弾かれているか切り分けるための診断情報
   const diag = {
     status: res.status,
+    vercelRegion: process.env.VERCEL_REGION ?? null,
     contentType: res.headers.get("content-type"),
     server: res.headers.get("server"),
     cfRay: res.headers.get("cf-ray"),
