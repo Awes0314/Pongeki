@@ -1,10 +1,8 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
-// ongeki-scoreは海外IPにCAPTCHAを出すため、東京リージョンで実行する
-export const preferredRegion = "hnd1";
-
 // https://ongeki-score.net/user/{id}/rating のHTMLを取得するAPI
+// 海外IPにはCAPTCHAが出るため、関数のリージョンはnext/vercel.jsonで東京(hnd1)に固定している
 export async function GET(request: NextRequest) {
   const id = request.nextUrl.searchParams.get("id");
   if (!id) {
